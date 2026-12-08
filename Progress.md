@@ -1,6 +1,6 @@
 # Progress — GitHub 每週熱門排行抓取
 
-最後更新:2026-09-29
+最後更新:2026-12-08
 
 ## 專案目標
 
@@ -17,7 +17,13 @@
 - [x] 本機真實抓取:2026-09-28(UTC)18 筆;同日重跑不重複
 - [x] GitHub 上線:https://github.com/cebrau/GitHub_Hot(public、master、不需任何 secret)
 - [x] Workflow 手動觸發成功,bot commit 了 2026-09-29 的 18 筆回 repo
-- [ ] 觀察第一次自動排程:**2026-10-05(週一)台灣 08:17**,確認有 bot commit
+- [x] 自動排程上線:2026-10-05 起每週自動跑,到 2026-12-07 共 10 次排程、8 次成功
+  - 2026-11-09 失敗:GitHub 熱門頁回 504(重試 3 次都逾時)
+  - 2026-11-23 失敗:抓到了,但 push 被 GitHub 擋(`fatal error in commit_refs_rules`,GitHub 端錯誤)
+  - 兩次都是 GitHub 那邊的暫時問題,不是程式壞掉;這兩週的資料補不回來(熱門頁沒有歷史)
+- [x] Discord 推送(2026-12-08):`notify_discord.py`,存回 repo 後推前 10 名到 Product_Hunt 同一頻道;42 個 pytest 全過
+  - spec:`docs/superpowers/specs/2026-12-08-discord-notify-design.md`;plan:`docs/superpowers/plans/2026-12-08-discord-notify.md`
+- [ ] Discord 上線:push、設 secret `DISCORD_WEBHOOK_URL`、手動跑一次確認頻道收到
 - [ ] (可選)Codex review 全部程式碼 —— 已 commit 的東西 `/codex-review` 看不到,要用暫時 base branch 的變通法
 - [ ] (以後)做成截圖那樣的圖卡:前 5 名 PNG、中文簡介(需要翻譯/摘要,可能要用 LLM)
 
@@ -30,6 +36,7 @@
 - 同一天重抓 = 刪掉當天再整批寫入(不逐筆 upsert,避免掉出榜的專案殘留)
 - 必要欄位 `repo`、`stars`、`stars_this_week` 缺一就整批失敗、不寫庫(讓 workflow 報錯寄信);`description`、`language`、`forks` 可為 NULL
 - 排程每週一 00:17 UTC(避開整點延遲);job 上限 10 分鐘
+- Discord 推送排在存回 repo 之後;推送失敗讓 workflow 變紅(Product_Hunt 是不報錯,這裡刻意不同);沒設 secret 則略過
 - repo 公開:Actions 免費不限分鐘;代價是 60 天無活動會被停排程(每週 bot commit 應能維持)
 
 ## 環境備忘
@@ -41,5 +48,5 @@
 
 ## 下一步 / 待確認
 
-- 2026-10-05 之後確認自動排程有跑(Actions 頁有綠勾、`git pull` 拿到新 snapshot)
+- (可選)讓 workflow 更耐 GitHub 暫時故障:504 多等久一點再重試、push 失敗時重試一次
 - 若排程失敗寄信:多半是 GitHub 改版 → 修 `parse_trending`,並重存一份 `tests/fixtures/trending_weekly.html`
