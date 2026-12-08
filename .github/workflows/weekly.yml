@@ -36,3 +36,10 @@ jobs:
             git commit -m "data: weekly trending snapshot ($(date -u +%F))"
             git push
           fi
+
+      # After the commit, so a Discord problem never costs us the data.
+      # Without the secret the script prints a skip message and exits 0.
+      - name: Notify Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python notify_discord.py

@@ -41,7 +41,11 @@ python -m pytest tests/
 
 - 每週一 00:17 UTC(台灣 08:17)自動執行,抓完把資料庫 commit 回 repo。
 - 到 **Actions** 頁籤 → **Weekly GitHub trending** → **Run workflow** 可手動跑。
-- 不需要任何 token 或 secret。
+- 存好資料後,把前 10 名推到 Discord(跟 Product_Hunt 同一個頻道)。
+  要先設 secret `DISCORD_WEBHOOK_URL`:`gh secret set DISCORD_WEBHOOK_URL -R cebrau/GitHub_Hot`,
+  再貼上 webhook 網址。沒設就只略過推送,抓取照常。推送失敗時 workflow 會變紅並寄信。
+- 本機試推:設好環境變數 `DISCORD_WEBHOOK_URL` 後跑 `python notify_discord.py`
+  (`--date YYYY-MM-DD` 推指定週,`--top N` 推前 N 名)。
 - 若 workflow 失敗(GitHub 會寄信),多半是 GitHub 改了熱門頁的網頁結構:
   修 `fetch_trending.py` 的 `parse_trending`,並重新存一份 `tests/fixtures/trending_weekly.html`。
 - 本機看新資料前要先 `git pull`。
