@@ -7,10 +7,16 @@ Needs DISCORD_WEBHOOK_URL in the environment; without it nothing is sent.
 """
 from __future__ import annotations
 
+import argparse
+import os
+import sqlite3
+import sys
 import time
+from pathlib import Path
 
 import requests
 
+DEFAULT_DB = Path(__file__).parent / "data" / "github_trending.db"
 DESCRIPTION_LIMIT = 300
 # A Discord message holds at most 10 embeds.
 EMBEDS_PER_MESSAGE = 10
@@ -94,3 +100,58 @@ def send_weekly_top(webhook_url, snapshot_date, rows, top_n=10, post=None, sleep
         })
         sent += len(chunk)
     return sent
+
+
+def load_snapshot(db_path, snapshot_date=None):
+    """Return (snapshot_date, rows ordered by rank); the latest date when none is given."""
+    if not Path(db_path).exists():
+        return None, []
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        if snapshot_date is None:
+            snapshot_date = con.execute("SELECT MAX(snapshot_date) FROM weekly_trending").fetchone()[0]
+            if snapshot_date is None:
+                return None, []
+        rows = con.execute(
+            "SELECT * FROM weekly_trending WHERE snapshot_date = ? ORDER BY rank",
+            (snapshot_date,),
+        ).fetchall()
+        return snapshot_date, rows
+    finally:
+        con.close()
+
+
+def main(argv=None):
+    """Send one snapshot to Discord. Returns the exit code."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+    parser = argparse.ArgumentParser(description="推送每週 GitHub 熱門榜到 Discord")
+    parser.add_argument("--date", help="指定 snapshot_date YYYY-MM-DD(預設 = 最新一週)")
+    parser.add_argument("--top", type=int, default=10, help="推前幾名(預設 10)")
+    parser.add_argument("--db", default=str(DEFAULT_DB), help="SQLite 檔案路徑")
+    args = parser.parse_args(argv)
+
+    snapshot_date, rows = load_snapshot(args.db, args.date)
+    if not rows:
+        print(f"查無資料(date={args.date or '最新'})", file=sys.stderr)
+        return 1
+
+    webhook_url = os.environ.get("DISCORD_WEBHOOK_URL")
+    if not webhook_url:
+        print("未設定 DISCORD_WEBHOOK_URL,略過 Discord 推送")
+        return 0
+
+    try:
+        sent = send_weekly_top(webhook_url, snapshot_date, rows, top_n=args.top)
+    except NotifyError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(f"已推送 {snapshot_date} Top {sent} 到 Discord")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

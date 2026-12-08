@@ -146,3 +146,60 @@ def test_send_connection_error_raises():
 
     with pytest.raises(nd.NotifyError, match="down"):
         nd.send_weekly_top("https://hook", "2026-12-07", [make_row()], post=broken_post, sleep=no_sleep)
+
+
+@pytest.fixture
+def db(tmp_path):
+    path = tmp_path / "t.db"
+    ft.save_snapshot(path, "2026-11-30", [make_row(rank=1, repo="old/one")])
+    ft.save_snapshot(path, "2026-12-07", [make_row(rank=r, repo=f"new/r{r}") for r in (2, 1)])
+    return path
+
+
+def test_load_snapshot_latest(db):
+    day, rows = nd.load_snapshot(db)
+    assert day == "2026-12-07"
+    assert [row["repo"] for row in rows] == ["new/r1", "new/r2"]
+
+
+def test_load_snapshot_given_date(db):
+    day, rows = nd.load_snapshot(db, "2026-11-30")
+    assert day == "2026-11-30"
+    assert [row["repo"] for row in rows] == ["old/one"]
+
+
+def test_load_snapshot_unknown_date(db):
+    assert nd.load_snapshot(db, "2020-01-01") == ("2020-01-01", [])
+
+
+def test_load_snapshot_missing_file(tmp_path):
+    assert nd.load_snapshot(tmp_path / "nope.db") == (None, [])
+
+
+def test_main_without_webhook_skips(db, monkeypatch, capsys):
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+    post = FakePost()
+    monkeypatch.setattr(nd.requests, "post", post)
+    assert nd.main(["--db", str(db)]) == 0
+    assert post.calls == []
+    assert "略過" in capsys.readouterr().out
+
+
+def test_main_sends_latest(db, monkeypatch):
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://hook")
+    post = FakePost()
+    monkeypatch.setattr(nd.requests, "post", post)
+    assert nd.main(["--db", str(db)]) == 0
+    assert post.calls[0]["content"].startswith("🔥 **[GitHub]** 2026-12-07")
+
+
+def test_main_no_data_returns_1(tmp_path, monkeypatch):
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://hook")
+    assert nd.main(["--db", str(tmp_path / "nope.db")]) == 1
+
+
+def test_main_send_failure_returns_1(db, monkeypatch, capsys):
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://hook")
+    monkeypatch.setattr(nd.requests, "post", FakePost(FakeResponse(500, text="boom")))
+    assert nd.main(["--db", str(db)]) == 1
+    assert "500" in capsys.readouterr().err
