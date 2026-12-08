@@ -54,3 +54,95 @@ def test_build_embed_accepts_sqlite_row(tmp_path):
     row = con.execute("SELECT * FROM weekly_trending").fetchone()
     con.close()
     assert nd.build_embed(row, "2026-12-07")["title"] == "#1 octo/demo"
+
+
+class FakeResponse:
+    def __init__(self, status_code=204, json_body=None, text=""):
+        self.status_code = status_code
+        self._json = json_body or {}
+        self.text = text
+
+    def json(self):
+        return self._json
+
+
+class FakePost:
+    """Stands in for requests.post; replies with the given responses in order."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses) or [FakeResponse()]
+        self.calls = []
+
+    def __call__(self, url, json, timeout):
+        self.calls.append(json)
+        if len(self.responses) > 1:
+            return self.responses.pop(0)
+        return self.responses[0]
+
+
+def no_sleep(seconds):
+    pass
+
+
+def test_send_sends_top_10_in_rank_order():
+    rows = [make_row(rank=r, repo=f"o/r{r}") for r in range(15, 0, -1)]
+    post = FakePost()
+    sent = nd.send_weekly_top("https://hook", "2026-12-07", rows, post=post, sleep=no_sleep)
+    assert sent == 10
+    assert len(post.calls) == 1
+    payload = post.calls[0]
+    assert payload["username"] == "GitHub 每週熱門"
+    assert payload["content"] == "🔥 **[GitHub]** 2026-12-07 每週熱門 Top 10(本週共 15 個上榜)"
+    assert [e["title"] for e in payload["embeds"]] == [f"#{r} o/r{r}" for r in range(1, 11)]
+
+
+def test_send_fewer_than_10_sends_all():
+    rows = [make_row(rank=r, repo=f"o/r{r}") for r in range(1, 4)]
+    post = FakePost()
+    assert nd.send_weekly_top("https://hook", "2026-12-07", rows, post=post, sleep=no_sleep) == 3
+    assert post.calls[0]["content"] == "🔥 **[GitHub]** 2026-12-07 每週熱門 Top 3(本週共 3 個上榜)"
+
+
+def test_send_more_than_10_splits_messages():
+    rows = [make_row(rank=r, repo=f"o/r{r}") for r in range(1, 13)]
+    post = FakePost()
+    sent = nd.send_weekly_top("https://hook", "2026-12-07", rows, top_n=12, post=post, sleep=no_sleep)
+    assert sent == 12
+    assert len(post.calls) == 2
+    assert post.calls[1]["content"] == "🔥 **[GitHub]** 2026-12-07 每週熱門(續 #11–#12)"
+    assert len(post.calls[1]["embeds"]) == 2
+
+
+def test_send_no_rows_sends_nothing():
+    post = FakePost()
+    assert nd.send_weekly_top("https://hook", "2026-12-07", [], post=post, sleep=no_sleep) == 0
+    assert post.calls == []
+
+
+def test_send_retries_once_on_429():
+    waits = []
+    post = FakePost(FakeResponse(429, {"retry_after": 2.5}), FakeResponse(204))
+    sent = nd.send_weekly_top("https://hook", "2026-12-07", [make_row()], post=post, sleep=waits.append)
+    assert sent == 1
+    assert len(post.calls) == 2
+    assert waits == [2.5]
+
+
+def test_send_429_twice_raises():
+    post = FakePost(FakeResponse(429, {"retry_after": 1}))
+    with pytest.raises(nd.NotifyError):
+        nd.send_weekly_top("https://hook", "2026-12-07", [make_row()], post=post, sleep=no_sleep)
+
+
+def test_send_http_error_raises():
+    post = FakePost(FakeResponse(500, text="boom"))
+    with pytest.raises(nd.NotifyError, match="500"):
+        nd.send_weekly_top("https://hook", "2026-12-07", [make_row()], post=post, sleep=no_sleep)
+
+
+def test_send_connection_error_raises():
+    def broken_post(url, json, timeout):
+        raise requests.ConnectionError("down")
+
+    with pytest.raises(nd.NotifyError, match="down"):
+        nd.send_weekly_top("https://hook", "2026-12-07", [make_row()], post=broken_post, sleep=no_sleep)
